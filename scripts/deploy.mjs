@@ -27,6 +27,8 @@ await access(join(ROOT, 'data', 'assignments.csv')).catch(() => {
 // 1) Refresh tracker.json (uses .env GITHUB_TOKEN)
 run('npm', ['run', 'fetch-data']);
 
+
+
 // 2) Stage workflow/app changes are the caller's responsibility; always commit data if changed.
 const dataStatus = capture('git', ['status', '--porcelain', '--', 'data/tracker.json']);
 if (dataStatus) {
