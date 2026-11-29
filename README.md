@@ -2,18 +2,25 @@
 
 Traffic-light tracker for student issue assignments across the `s-and-ai-ru-2`, `s-and-ai-ru-4`, and `s-and-ai-ru-6` GitHub orgs.
 
-- Live: https://s-ai-projects.github.io/sai-project-tracker/
+- Live: https://jashanpreetsingh-newton.github.io/sai-project-tracker/
 - Input: `data/assignments.csv` (one row per student per task).
 - Output: `data/tracker.json` (assignments joined with PR status from GitHub).
 - UI: React + Vite + shadcn/ui on GitHub Pages. No server.
 
+## One-command publish
+
+```sh
+# .env must contain GITHUB_TOKEN=...
+npm run deploy
+```
+
+This fetches the latest PR/issue status, commits `data/tracker.json`, pushes, and runs the **Publish** GitHub Action (build + GitHub Pages).
+
 ## How it runs
 
-- `Fetch data` workflow: daily at 00:00 and 12:00 IST. Runs `scripts/fetch-data.mjs` and commits `data/tracker.json` to `main`.
-- Anyone logged in to GitHub can trigger it: the Refresh button opens a pre-filled `Refresh data` issue, and submitting it starts the workflow. The workflow comments and closes the issue.
-- Issue-triggered refreshes are limited to one every 15 minutes, measured from the last sync by anyone. Scheduled runs and manual runs (Actions > Fetch data > Run workflow) always run.
-- The app reads `data/tracker.json` straight from `raw.githubusercontent.com` at page load, so a data update needs no rebuild. GitHub caches raw files for up to 5 minutes.
-- `Deploy` workflow: rebuilds and publishes the UI on pushes to `main` that touch app code. Data, script and markdown changes do not trigger it.
+- `Publish` workflow: daily at 00:00 and 12:00 IST, or via `npm run deploy` / Actions → Publish → Run workflow. Fetches data, builds the UI (with `tracker.json` baked into `dist/data/`), deploys Pages.
+- Anyone logged in to GitHub can refresh: the Refresh button opens a pre-filled `Refresh data` issue; submitting it starts Publish. Limited to once every 15 minutes.
+- Local `npm run dev` serves `data/tracker.json` from disk.
 
 ## Commits per day
 
@@ -36,11 +43,14 @@ Traffic-light tracker for student issue assignments across the `s-and-ai-ru-2`, 
 
 ```sh
 npm install
-npm run dev                               # UI, reads the published data file
-GITHUB_TOKEN=ghp_xxx npm run fetch-data   # optional, rewrites data/tracker.json locally
+echo 'GITHUB_TOKEN=ghp_xxx' > .env   # once; gitignored
+npm run fetch-data                   # rewrite data/tracker.json
+npm run dev                          # UI reads local data/tracker.json
+npm run deploy                       # fetch + push + GitHub Pages
 ```
 
 - `ONLY_REPOS=s-and-ai-ru-4/Bash-Oneliner npm run fetch-data` limits the fetch (also accepts bare repo names).
+- First-time Pages: repo Settings → Pages → Source = **GitHub Actions** (or run `npm run deploy` after enabling).
 
 ## Updating assignments
 

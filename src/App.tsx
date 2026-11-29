@@ -91,9 +91,9 @@ function Search(props: ComponentProps<'input'>) {
   )
 }
 
-const REPO = 'S-AI-Projects/sai-project-tracker'
-// Local file while developing; Vite serves data/ at /data (see vite.config.ts).
-const DATA_URL = '/data/tracker.json'
+const REPO = 'jashanpreetsingh-newton/sai-project-tracker'
+// Served from data/ in dev; copied into dist/data on build for GitHub Pages.
+const DATA_URL = `${import.meta.env.BASE_URL}data/tracker.json`
 const REFRESH_URL = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('Refresh data')}&body=${encodeURIComponent('Submit this issue to refresh the tracker data. It closes itself. Reload the dashboard after about 2 minutes.')}`
 const COOLDOWN_MS = 15 * 60 * 1000 // keep in sync with .github/workflows/fetch-data.yml
 

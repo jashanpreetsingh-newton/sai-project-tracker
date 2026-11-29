@@ -1,10 +1,25 @@
 // Builds tracker.json from data/assignments.csv + GitHub PRs. Zero deps, Node 22.
 // Supports multiple orgs (org/repo in the Org Repository column).
-import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Load GITHUB_TOKEN from .env when running locally (CI sets it via env). */
+async function loadDotEnv() {
+  if (process.env.GITHUB_TOKEN) return;
+  try {
+    await access(join(ROOT, '.env'));
+    const text = await readFile(join(ROOT, '.env'), 'utf8');
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m || m[1] in process.env) continue;
+      process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+    }
+  } catch { /* no .env */ }
+}
+await loadDotEnv();
 const BATCH = 5;            // repos fetched in parallel per batch
 const BATCH_PAUSE_MS = 500; // pause between batches
 const TIMEOUT_MS = 20000;   // per request
