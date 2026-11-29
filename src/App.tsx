@@ -17,11 +17,18 @@ type Issue = {
   status: Status
   pr: null | { number: number; author: string; state: 'open' | 'merged' | 'closed' }
 }
-type Student = { id: string; name: string; batch: string; lab: string; repo: string; issues: Issue[] }
+type Student = { id: string; name: string; batch: string; lab: string; org: string; repo: string; issues: Issue[] }
 type Day = { date: string; count: number }
 type Commits = { days: string[]; total: number[]; repos: Record<string, number[]>; students: Record<string, number[]> }
-type Data = { org: string; syncedAt: string; commits?: Commits | null; students: Student[] }
+type Data = { org: string; orgs?: string[]; syncedAt: string; commits?: Commits | null; students: Student[] }
 type Route = { tab: 'students' | 'repos' | 'activity'; repo: string }
+
+const studentOrg = (s: { org?: string }, data?: Data) =>
+  s.org || data?.orgs?.[0] || data?.org?.split(',')[0]?.trim() || ''
+const fullRepo = (s: { org?: string; repo: string }, data?: Data) => {
+  const org = studentOrg(s, data)
+  return org ? `${org}/${s.repo}` : s.repo
+}
 
 const STATUSES: Status[] = ['merged', 'open', 'none']
 const LABEL: Record<Status, string> = { none: 'No PR', open: 'PR raised', merged: 'Merged' }
@@ -85,7 +92,8 @@ function Search(props: ComponentProps<'input'>) {
 }
 
 const REPO = 'S-AI-Projects/sai-project-tracker'
-const DATA_URL = `https://raw.githubusercontent.com/${REPO}/main/data/tracker.json`
+// Local file while developing; Vite serves data/ at /data (see vite.config.ts).
+const DATA_URL = '/data/tracker.json'
 const REFRESH_URL = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('Refresh data')}&body=${encodeURIComponent('Submit this issue to refresh the tracker data. It closes itself. Reload the dashboard after about 2 minutes.')}`
 const COOLDOWN_MS = 15 * 60 * 1000 // keep in sync with .github/workflows/fetch-data.yml
 
@@ -124,21 +132,25 @@ export default function App() {
   const nextRefresh = data ? new Date(data.syncedAt).getTime() + COOLDOWN_MS : 0
   const cooling = nextRefresh > now
 
-  const org = data?.org ?? 'S-AI-Projects'
+  const orgs = data?.orgs?.length ? data.orgs : data?.org ? data.org.split(',').map((s) => s.trim()).filter(Boolean) : []
 
   return (
     <div className="min-h-screen">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b px-4 py-3.5 sm:px-8">
         <div className="flex flex-col gap-0.5">
           <div className="font-semibold">S&amp;AI Project Tracker</div>
-          <a
-            href={`https://github.com/${org}`}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs text-muted-foreground hover:underline"
-          >
-            github.com/{org}
-          </a>
+          {orgs.length === 1 ? (
+            <a
+              href={`https://github.com/${orgs[0]}`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-muted-foreground hover:underline"
+            >
+              github.com/{orgs[0]}
+            </a>
+          ) : orgs.length > 1 ? (
+            <div className="text-xs text-muted-foreground">{orgs.join(' · ')}</div>
+          ) : null}
         </div>
         <Tabs value={route.tab} onValueChange={(t) => go(t as Route['tab'], t === 'repos' ? route.repo : '')} className="sm:ml-4">
           <TabsList>
@@ -212,7 +224,7 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
   const [repo, setRepo] = useState('')
   const [sort, setSort] = useState('merged')
   const [page, setPage] = useState(0)
-  const { students, org } = data
+  const { students } = data
 
   const stats = useMemo(() => {
     const all = students.flatMap((s) => s.issues)
@@ -224,9 +236,10 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
       zero: students.filter((s) => s.issues.every((i) => !i.pr)).length,
       batches: uniq(students.map((s) => s.batch)),
       labs: uniq(students.map((s) => s.lab)),
-      repos: uniq(students.map((s) => s.repo)),
+      repos: uniq(students.map((s) => fullRepo(s, data))),
+      maxTasks: Math.max(0, ...students.map((s) => s.issues.length)),
     }
-  }, [students])
+  }, [students, data])
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -238,7 +251,7 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
           (!needle || s.name.toLowerCase().includes(needle)) &&
           (!batch || s.batch === batch) &&
           (!lab || s.lab === lab) &&
-          (!repo || s.repo === repo),
+          (!repo || fullRepo(s, data) === repo),
       )
       .sort((a, b) =>
         sort === 'merged'
@@ -247,7 +260,7 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
             ? progress(a) - progress(b) || byName(a, b)
             : byName(a, b),
       )
-  }, [students, q, batch, lab, repo, sort])
+  }, [students, data, q, batch, lab, repo, sort])
 
   useEffect(() => setPage(0), [q, batch, lab, repo, sort])
 
@@ -318,7 +331,7 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
             <TableHead>Student</TableHead>
             <TableHead>Batch</TableHead>
             <TableHead>Repository</TableHead>
-            <TableHead>Issues 1 to 10</TableHead>
+            <TableHead>Issues 1 to {stats.maxTasks || '—'}</TableHead>
             <TableHead className="text-right">Merged</TableHead>
           </TableRow>
         </thead>
@@ -334,8 +347,8 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
                 <div className="text-xs text-muted-foreground">{s.lab}</div>
               </TableCell>
               <TableCell>
-                <Button variant="link" className="text-[13px]" onClick={() => openRepo(s.repo)}>
-                  {s.repo}
+                <Button variant="link" className="text-[13px]" onClick={() => openRepo(fullRepo(s, data))}>
+                  {fullRepo(s, data)}
                 </Button>
               </TableCell>
               <TableCell>
@@ -345,7 +358,7 @@ function Students({ data, openRepo }: { data: Data; openRepo: (repo: string) => 
                     return (
                       <a
                         key={it.n}
-                        href={`https://github.com/${org}/${s.repo}/${it.pr ? 'pull/' + it.pr.number : 'issues/' + it.number}`}
+                        href={`https://github.com/${studentOrg(s, data)}/${s.repo}/${it.pr ? 'pull/' + it.pr.number : 'issues/' + it.number}`}
                         target="_blank"
                         rel="noreferrer"
                         title={label}
@@ -415,9 +428,10 @@ function Repos({ data, selected, select }: { data: Data; selected: string; selec
   const repos = useMemo(() => {
     const map = new Map<string, { student: Student; issue: Issue }[]>()
     for (const s of data.students) {
-      const list = map.get(s.repo) ?? []
+      const name = fullRepo(s, data)
+      const list = map.get(name) ?? []
       for (const issue of s.issues) list.push({ student: s, issue })
-      map.set(s.repo, list)
+      map.set(name, list)
     }
     return [...map]
       .map(([name, items]) => {
@@ -448,7 +462,7 @@ function Repos({ data, selected, select }: { data: Data; selected: string; selec
   const items = repo.items.filter(
     (x) => (!status || x.issue.status === status) && (!student || x.student.id === student),
   )
-  const base = `https://github.com/${data.org}/${repo.name}`
+  const base = `https://github.com/${repo.name}`
   const chip = { merged: 'merged', open: 'PR raised', none: 'no PR' }
 
   return (
@@ -498,7 +512,7 @@ function Repos({ data, selected, select }: { data: Data; selected: string; selec
           <div className="flex min-w-0 flex-col gap-1">
             <h1 className="text-[22px] font-semibold break-words">{repo.name}</h1>
             <a href={base} target="_blank" rel="noreferrer" className="text-[13px] text-zinc-600 underline">
-              {data.org}/{repo.name}
+              {repo.name}
             </a>
           </div>
           <div className="grow" />
@@ -606,11 +620,12 @@ function Activity({ data }: { data: Data }) {
   const [hover, setHover] = useState<Day | null>(null)
 
   const names = useMemo(() => new Map(data.students.map((s) => [s.id, s])), [data.students])
-  const repoNames = useMemo(() => uniq(data.students.map((s) => s.repo)), [data.students])
-  const studentOptions = data.students.filter((s) => !repo || s.repo === repo)
+  const repoNames = useMemo(() => uniq(data.students.map((s) => fullRepo(s, data))), [data])
+  const studentOptions = data.students.filter((s) => !repo || fullRepo(s, data) === repo)
   const pickRepo = (r: string) => {
     setRepo(r)
-    if (r && names.get(student)?.repo !== r) setStudent('')
+    const cur = names.get(student)
+    if (r && cur && fullRepo(cur, data) !== r) setStudent('')
   }
 
   const counts = !commits ? [] : student ? commits.students[student] : repo ? commits.repos[repo] : commits.total
@@ -623,13 +638,13 @@ function Activity({ data }: { data: Data }) {
       group === 'repos'
         ? repoNames.map((r) => ({ key: r, label: r, sub: '', counts: commits.repos[r] }))
         : data.students
-            .filter((s) => !repo || s.repo === repo)
-            .map((s) => ({ key: s.id, label: s.name, sub: s.repo, counts: commits.students[s.id] }))
+            .filter((s) => !repo || fullRepo(s, data) === repo)
+            .map((s) => ({ key: s.id, label: s.name, sub: fullRepo(s, data), counts: commits.students[s.id] }))
     return list
       .map((r) => ({ ...r, counts: r.counts ?? commits.days.map(() => 0) }))
       .map((r) => ({ ...r, total: sum(r.counts) }))
       .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label))
-  }, [commits, group, repo, repoNames, data.students])
+  }, [commits, group, repo, repoNames, data])
   const cellMax = Math.max(1, ...rows.flatMap((r) => r.counts))
 
   const total = days.reduce((n, d) => n + d.count, 0)
@@ -752,7 +767,8 @@ function Activity({ data }: { data: Data }) {
                       onClick={() => {
                         if (group === 'repos') pickRepo(r.key)
                         else {
-                          setRepo(names.get(r.key)?.repo ?? '')
+                          const s = names.get(r.key)
+                          setRepo(s ? fullRepo(s, data) : '')
                           setStudent(r.key)
                         }
                         scrollTo({ top: 0, behavior: 'smooth' })

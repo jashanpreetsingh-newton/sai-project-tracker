@@ -1,16 +1,16 @@
-// Builds tracker.json from data/assignments.json + GitHub PRs. Zero deps, Node 22.
+// Builds tracker.json from data/assignments.csv + GitHub PRs. Zero deps, Node 22.
+// Supports multiple orgs (org/repo in the Org Repository column).
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ORG = 'S-AI-Projects';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BATCH = 5;            // repos fetched in parallel per batch
 const BATCH_PAUSE_MS = 500; // pause between batches
 const TIMEOUT_MS = 20000;   // per request
 const RETRIES = 4;          // attempts per request
 const MAX_WAIT_MS = 120000; // longest rate-limit wait before giving up
-const COMMITS_SINCE = '2026-11-03'; // first day on the commits chart (IST), when the org repos were created
+const COMMITS_SINCE = '2026-11-03'; // first day on the commits chart (IST)
 const RANK = { merged: 3, open: 2, closed: 1 };
 
 const CLOSING_RE =
@@ -19,10 +19,12 @@ const TASK_RE = /R\d+-T\d+/i;
 
 export const dataDir = () => process.env.DATA_DIR || join(ROOT, 'data');
 
+const fullName = (org, repo) => `${org}/${repo}`;
+
 /** Issue numbers a PR points at. taskMap: Map<taskId, issueNumber> for this repo. */
-export function issuesForPr(pr, repo, taskMap) {
+export function issuesForPr(pr, org, repo, taskMap) {
   const nums = new Set();
-  const same = (o, r) => o.toLowerCase() === ORG.toLowerCase() && r.toLowerCase() === repo.toLowerCase();
+  const same = (o, r) => o.toLowerCase() === org.toLowerCase() && r.toLowerCase() === repo.toLowerCase();
   for (const m of (pr.body || '').matchAll(CLOSING_RE)) {
     if (m[1]) nums.add(+m[1]);
     else if (m[4] && same(m[2], m[3])) nums.add(+m[4]);
@@ -39,11 +41,11 @@ export function issuesForPr(pr, repo, taskMap) {
 const prState = (pr) => (pr.merged_at ? 'merged' : pr.state === 'open' ? 'open' : 'closed');
 
 /** Map<issueNumber, {number, author, state}> keeping the best PR per issue. */
-export function bestPrs(prs, repo, taskMap) {
+export function bestPrs(prs, org, repo, taskMap) {
   const best = new Map();
   for (const pr of prs) {
     const cand = { number: pr.number, author: pr.user?.login ?? null, state: prState(pr) };
-    for (const n of issuesForPr(pr, repo, taskMap)) {
+    for (const n of issuesForPr(pr, org, repo, taskMap)) {
       const cur = best.get(n);
       if (!cur || RANK[cand.state] > RANK[cur.state] ||
           (RANK[cand.state] === RANK[cur.state] && cand.number > cur.number)) best.set(n, cand);
@@ -52,7 +54,15 @@ export function bestPrs(prs, repo, taskMap) {
   return best;
 }
 
-/** data/assignments.csv is the "Task Issues" tab of the assignment sheet, downloaded as CSV. */
+/** Parse "owner/repo" or a github.com URL into { org, repo }. */
+export function parseOrgRepo(raw) {
+  const s = (raw || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  const [org, repo] = s.split('/');
+  if (!org || !repo) throw new Error(`Org Repository must be owner/repo, got: ${raw}`);
+  return { org, repo };
+}
+
+/** data/assignments.csv — one row per student per task. */
 export function parseAssignments(text) {
   const table = [];
   let row = [], cell = '', quoted = false;
@@ -70,11 +80,15 @@ export function parseAssignments(text) {
   if (cell || row.length) { row.push(cell); table.push(row); }
   const head = table.shift().map((h) => h.trim());
   const col = (r, name) => (r[head.indexOf(name)] ?? '').trim();
-  return table.filter((r) => /\/issues\/\d+/.test(col(r, 'Issue URL'))).map((r) => ({
-    id: col(r, 'Enrollment No'), name: col(r, 'Student Name'), batch: col(r, 'Batch'), lab: col(r, 'Lab Batch'),
-    repo: col(r, 'Org Repository').split('/').pop(), n: +col(r, 'Task No'), taskId: col(r, 'Task ID'),
-    title: col(r, 'Task'), number: +col(r, 'Issue URL').match(/\/issues\/(\d+)/)[1],
-  }));
+  return table.filter((r) => /\/issues\/\d+/.test(col(r, 'Issue URL'))).map((r) => {
+    const { org, repo } = parseOrgRepo(col(r, 'Org Repository'));
+    return {
+      id: col(r, 'Enrollment No'), name: col(r, 'Student Name'), batch: col(r, 'Batch'), lab: col(r, 'Lab Batch'),
+      org, repo, full: fullName(org, repo),
+      n: +col(r, 'Task No'), taskId: col(r, 'Task ID'),
+      title: col(r, 'Task'), number: +col(r, 'Issue URL').match(/\/issues\/(\d+)/)[1],
+    };
+  });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,14 +116,31 @@ async function gh(url, headers, payload) {
   }
 }
 
-async function fetchPrs(repo) {
+function ghHeaders(needAuth = false) {
   const headers = { 'User-Agent': 'sai-project-tracker', Accept: 'application/vnd.github+json' };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  else if (needAuth) throw new Error('GITHUB_TOKEN required');
+  return headers;
+}
+
+async function fetchPrs({ org, repo }) {
+  const headers = ghHeaders();
   const all = [];
   for (let page = 1; ; page++) {
-    const items = await gh(`https://api.github.com/repos/${ORG}/${encodeURIComponent(repo)}/pulls?state=all&per_page=100&page=${page}`, headers);
+    const items = await gh(`https://api.github.com/repos/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/pulls?state=all&per_page=100&page=${page}`, headers);
     all.push(...items);
     if (items.length < 100) return all;
+  }
+}
+
+/** Issue titles keyed by number (skips pull requests). Used when CSV Task column is empty. */
+async function fetchIssueTitles({ org, repo }) {
+  const headers = ghHeaders();
+  const titles = new Map();
+  for (let page = 1; ; page++) {
+    const items = await gh(`https://api.github.com/repos/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/issues?state=all&per_page=100&page=${page}`, headers);
+    for (const it of items) if (!it.pull_request) titles.set(it.number, it.title || '');
+    if (items.length < 100) return titles;
   }
 }
 
@@ -123,15 +154,15 @@ const COMMITS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
 }`;
 
 /** Non-merge commits in every PR (open, merged or closed) of a repo. Students push to their own forks, so PRs are where their commits show up. */
-async function fetchPrCommits(repo) {
-  const headers = { 'User-Agent': 'sai-project-tracker', Authorization: `Bearer ${process.env.GITHUB_TOKEN}` };
+async function fetchPrCommits({ org, repo, full }) {
+  const headers = ghHeaders(true);
   const all = [];
   for (let cursor = null; ; ) {
-    const res = await gh('https://api.github.com/graphql', headers, { query: COMMITS_QUERY, variables: { owner: ORG, name: repo, cursor } });
-    if (res.errors?.length) throw new Error(`GitHub GraphQL for ${repo}: ${res.errors[0].message}`);
+    const res = await gh('https://api.github.com/graphql', headers, { query: COMMITS_QUERY, variables: { owner: org, name: repo, cursor } });
+    if (res.errors?.length) throw new Error(`GitHub GraphQL for ${full}: ${res.errors[0].message}`);
     const prs = res.data.repository.pullRequests;
     for (const pr of prs.nodes) for (const { commit } of pr.commits.nodes)
-      if (commit.parents.totalCount < 2) all.push({ oid: commit.oid, authoredDate: commit.authoredDate, repo, pr: pr.number, login: pr.author?.login ?? '' });
+      if (commit.parents.totalCount < 2) all.push({ oid: commit.oid, authoredDate: commit.authoredDate, repo: full, pr: pr.number, login: pr.author?.login ?? '' });
     if (!prs.pageInfo.hasNextPage) return all;
     cursor = prs.pageInfo.endCursor;
   }
@@ -176,41 +207,47 @@ async function inBatches(items, size, pauseMs, fn) {
 export async function fetchData() {
   let rows = parseAssignments(await readFile(join(ROOT, 'data', 'assignments.csv'), 'utf8'));
   const only = process.env.ONLY_REPOS?.split(',').map((s) => s.trim()).filter(Boolean);
-  if (only?.length) rows = rows.filter((r) => only.includes(r.repo));
+  if (only?.length) {
+    rows = rows.filter((r) => only.includes(r.full) || only.includes(r.repo));
+  }
 
-  const repos = [...new Set(rows.map((r) => r.repo))];
-  const taskMaps = new Map(repos.map((r) => [r, new Map()]));
-  for (const r of rows) if (r.taskId) taskMaps.get(r.repo).set(String(r.taskId).toUpperCase(), r.number);
+  const repoObjs = [...new Map(rows.map((r) => [r.full, { org: r.org, repo: r.repo, full: r.full }])).values()];
+  const taskMaps = new Map(repoObjs.map((r) => [r.full, new Map()]));
+  for (const r of rows) if (r.taskId) taskMaps.get(r.full).set(String(r.taskId).toUpperCase(), r.number);
 
-  const prLists = await inBatches(repos, BATCH, BATCH_PAUSE_MS, fetchPrs); // throws on any failure
+  const prLists = await inBatches(repoObjs, BATCH, BATCH_PAUSE_MS, fetchPrs); // throws on any failure
+  const titleMaps = await inBatches(repoObjs, BATCH, BATCH_PAUSE_MS, fetchIssueTitles);
+
   // A commit belongs to the student whose issue its PR is linked to, else to the student that PR author's other PRs are linked to.
-  const issueStudent = new Map(rows.map((r) => [`${r.repo}#${r.number}`, r.id]));
+  const issueStudent = new Map(rows.map((r) => [`${r.full}#${r.number}`, r.id]));
   const prStudent = new Map();
   const loginStudent = new Map();
-  repos.forEach((repo, i) => {
+  repoObjs.forEach((repo, i) => {
     for (const pr of prLists[i]) {
-      const id = issuesForPr(pr, repo, taskMaps.get(repo)).map((n) => issueStudent.get(`${repo}#${n}`)).find(Boolean);
+      const id = issuesForPr(pr, repo.org, repo.repo, taskMaps.get(repo.full)).map((n) => issueStudent.get(`${repo.full}#${n}`)).find(Boolean);
       if (!id) continue;
-      prStudent.set(`${repo}#${pr.number}`, id);
+      prStudent.set(`${repo.full}#${pr.number}`, id);
       if (pr.user?.login) loginStudent.set(pr.user.login.toLowerCase(), id);
     }
   });
   const studentOf = (c) => prStudent.get(`${c.repo}#${c.pr}`) ?? loginStudent.get(c.login.toLowerCase());
 
   let commits = null;
-  if (process.env.GITHUB_TOKEN) commits = commitsPerDay((await inBatches(repos, BATCH, BATCH_PAUSE_MS, fetchPrCommits)).flat(), studentOf);
+  if (process.env.GITHUB_TOKEN) commits = commitsPerDay((await inBatches(repoObjs, BATCH, BATCH_PAUSE_MS, fetchPrCommits)).flat(), studentOf);
   else console.warn('[fetch-data] no GITHUB_TOKEN, skipping commits per day (GraphQL needs a token)');
 
-  const best = new Map(repos.map((repo, i) => [repo, bestPrs(prLists[i], repo, taskMaps.get(repo))]));
+  const best = new Map(repoObjs.map((repo, i) => [repo.full, bestPrs(prLists[i], repo.org, repo.repo, taskMaps.get(repo.full))]));
+  const titlesByRepo = new Map(repoObjs.map((repo, i) => [repo.full, titleMaps[i]]));
 
   const students = new Map();
   const summary = { students: 0, issues: 0, merged: 0, open: 0, none: 0 };
   for (const r of rows) {
     let s = students.get(r.id);
-    if (!s) students.set(r.id, (s = { id: r.id, name: r.name, batch: r.batch, lab: r.lab, repo: r.repo, issues: [] }));
-    const pr = best.get(r.repo).get(r.number) ?? null;
+    if (!s) students.set(r.id, (s = { id: r.id, name: r.name, batch: r.batch, lab: r.lab, org: r.org, repo: r.repo, issues: [] }));
+    const pr = best.get(r.full).get(r.number) ?? null;
     const status = pr?.state === 'merged' ? 'merged' : pr?.state === 'open' ? 'open' : 'none';
-    s.issues.push({ n: r.n, taskId: r.taskId, title: r.title, number: r.number, status, pr });
+    const title = r.title || titlesByRepo.get(r.full)?.get(r.number) || r.taskId || '';
+    s.issues.push({ n: r.n, taskId: r.taskId, title, number: r.number, status, pr });
     summary.issues++;
     summary[status]++;
   }
@@ -218,15 +255,17 @@ export async function fetchData() {
   for (const s of list) s.issues.sort((a, b) => a.n - b.n);
   summary.students = list.length;
 
+  const orgs = [...new Set(list.map((s) => s.org))].sort((a, b) => a.localeCompare(b));
   const syncedAt = new Date().toISOString();
   const dir = dataDir();
   await mkdir(dir, { recursive: true });
   const out = join(dir, 'tracker.json');
   const tmp = `${out}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify({ org: ORG, syncedAt, commits, students: list }));
+  // `org` kept for older UI builds; prefer `orgs` when present.
+  await writeFile(tmp, JSON.stringify({ org: orgs.join(', '), orgs, syncedAt, commits, students: list }));
   await rename(tmp, out);
 
-  console.log(`[fetch-data] ${repos.length} repos -> ${out}`, JSON.stringify(summary));
+  console.log(`[fetch-data] ${repoObjs.length} repos -> ${out}`, JSON.stringify(summary));
   return { syncedAt, ...summary };
 }
 

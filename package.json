@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "fetch-data": "node scripts/fetch-data.mjs"
+    "fetch-data": "node --env-file=.env scripts/fetch-data.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.4.1",
