@@ -46,7 +46,7 @@ export function issuesForPr(pr, org, repo, taskMap) {
     else if (m[7] && same(m[5], m[6])) nums.add(+m[7]);
   }
   if (!nums.size) {
-    const t = (pr.title || '').match(TASK_RE);
+    const t = (pr.head?.ref || '').match(TASK_RE);
     const n = t && taskMap.get(t[0].toUpperCase());
     if (n != null) nums.add(n);
   }

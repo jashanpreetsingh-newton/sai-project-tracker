@@ -36,7 +36,7 @@ This fetches the latest PR/issue status, commits `data/tracker.json`, pushes, an
 - Yellow (`open`): linked PR is open.
 - Red (`none`): no PR, or only closed-unmerged PRs (recorded with state `closed`).
 - A PR is linked to an issue by a closing reference in its body (`Resolves s-and-ai-ru-2/<repo>#7`, `Fixes #7`, or the issue URL).
-- Fallback: Task ID in the PR title (`R01-T002: ...`), looked up in `assignments.csv` for that repo.
+- Fallback: Task ID in the PR branch name (`R01-T002`, `feature/R01-T002`, …), looked up in `assignments.csv` for that repo.
 - Several PRs on one issue: merged beats open beats closed.
 
 ## Local dev
