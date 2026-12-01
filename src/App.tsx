@@ -91,7 +91,7 @@ function Search(props: ComponentProps<'input'>) {
   )
 }
 
-const REPO = 'jashanpreetsingh-newton/sai-project-tracker'
+const REPO = 'jashanpreetsingh-newton/sai-project-tracker' // here is some more changes
 // Served from data/ in dev; copied into dist/data on build for GitHub Pages.
 const DATA_URL = `${import.meta.env.BASE_URL}data/tracker.json`
 const REFRESH_URL = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('Refresh data')}&body=${encodeURIComponent('Submit this issue to refresh the tracker data. It closes itself. Reload the dashboard after about 2 minutes.')}`

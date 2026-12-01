@@ -8,6 +8,7 @@ Traffic-light tracker for student issue assignments across the `s-and-ai-ru-2`, 
 - UI: React + Vite + shadcn/ui on GitHub Pages. No server.
 
 
+
 ## One-command publish
 
 ```sh
