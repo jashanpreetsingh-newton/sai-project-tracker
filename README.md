@@ -18,7 +18,7 @@ This fetches the latest PR/issue status, commits `data/tracker.json`, pushes, an
 
 ## How it runs
 
-- `Publish` workflow: daily at 00:00 and 12:00 IST, or via `npm run deploy` / Actions → Publish → Run workflow. Fetches data, builds the UI (with `tracker.json` baked into `dist/data/`), deploys Pages.
+- `Publish` workflow: every 15 minutes, on push to `main`, or via `npm run deploy` / Actions → Publish → Run workflow. Fetches data, builds the UI (with `tracker.json` baked into `dist/data/`), deploys Pages.
 - Anyone logged in to GitHub can refresh: the Refresh button opens a pre-filled `Refresh data` issue; submitting it starts Publish. Limited to once every 15 minutes.
 - Local `npm run dev` serves `data/tracker.json` from disk.
 

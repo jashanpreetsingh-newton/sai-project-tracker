@@ -3,9 +3,8 @@ name: Publish
 
 on:
   schedule:
-    - cron: '30 18 * * *' # 00:00 IST
-    - cron: '30 6 * * *' # 12:00 IST
-  workflow_dispatch: # npm run deploy / Actions → Run workflow
+    - cron: '*/15 * * * *' # every 15 minutes
+  workflow_dispatch: # Actions → Publish → Run workflow
     inputs:
       fetch:
         description: Re-fetch tracker data from GitHub before building
@@ -15,9 +14,9 @@ on:
     types: [opened] # "Refresh data" issue from the UI Refresh button
   push:
     branches: [main]
+    # Ignore bot refreshes of tracker.json so a scheduled fetch→commit→push does not loop.
     paths-ignore:
-      - 'data/**'
-      - '**.md'
+      - 'data/tracker.json'
 
 permissions:
   contents: write
