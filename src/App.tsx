@@ -71,7 +71,6 @@ function Filter({ label, value, onChange, options, className }: { label: string;
   )
 }
 
-
 function Search(props: ComponentProps<'input'>) {
   return (
     <div className="relative">
