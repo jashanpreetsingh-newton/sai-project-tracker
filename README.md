@@ -7,6 +7,7 @@ Traffic-light tracker for student issue assignments across the `s-and-ai-ru-2`, 
 - Output: `data/tracker.json` (assignments joined with PR status from GitHub).
 - UI: React + Vite + shadcn/ui on GitHub Pages. No server.
 
+
 ## One-command publish
 
 ```sh
